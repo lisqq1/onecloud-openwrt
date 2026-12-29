@@ -31,5 +31,19 @@ CONFIG_TARGET_ROOTFS_PASSWD_HASH="$PASSWD_HASH"
 EOF
 
 # 删除不兼容的S905D补丁 - 修复编译失败问题
-[ -f target/linux/amlogic/patches-6.6/001-dts-s905d-fix-high-load.patch ] && \
-rm -f target/linux/amlogic/patches-6.6/001-dts-s905d-fix-high-load.patch
+for d in target/linux/amlogic/patches-*; do
+    rm -f "$d/001-dts-s905d-fix-high-load.patch"
+done
+
+# cgroup v2 unified hierarchy: keep kernel cmdline extension + MEMCG, drop legacy cgroupfs-mount
+grep -q '^CONFIG_KERNEL_CMDLINE_EXTEND=y$' .config || echo 'CONFIG_KERNEL_CMDLINE_EXTEND=y' >> .config
+grep -q '^CONFIG_KERNEL_CMDLINE="cgroup_no_v1=all"$' .config || echo 'CONFIG_KERNEL_CMDLINE="cgroup_no_v1=all"' >> .config
+grep -q '^CONFIG_KERNEL_MEMCG=y$' .config || echo 'CONFIG_KERNEL_MEMCG=y' >> .config
+
+# cgroup v2: inject kernel cmdline into amlogic/meson8b kernel config fragment
+# (top-level make defconfig drops CONFIG_KERNEL_CMDLINE, so patch kernel config directly)
+KCFG=target/linux/amlogic/meson8b/config-6.18
+if [ -f "$KCFG" ]; then
+    grep -q '^CONFIG_CMDLINE=' "$KCFG" || echo 'CONFIG_CMDLINE="cgroup_no_v1=all"' >> "$KCFG"
+    grep -q '^CONFIG_CMDLINE_EXTEND=y' "$KCFG" || echo 'CONFIG_CMDLINE_EXTEND=y' >> "$KCFG"
+fi

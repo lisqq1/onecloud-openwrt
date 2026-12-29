@@ -1,0 +1,68 @@
+#!/bin/sh
+# OneCloud n1 sidecar router defaults (IPv4-only, 2026-12-22)
+# Runs once on first boot; marker prevents overwriting preserved config on sysupgrade.
+[ -f /etc/.n1-sidecar-applied ] && exit 0
+
+# 1. IPv4-only: remove UCI IPv6 settings
+uci -q delete network.globals.ula_prefix
+uci -q delete network.lan.ip6assign
+uci -q delete dhcp.lan.dhcpv6
+uci -q delete dhcp.lan.ra
+uci -q delete dhcp.lan.ra_slaac
+uci -q delete dhcp.lan.ra_flags
+for s in $(uci show firewall 2>/dev/null | grep "\.family='ipv6'" | cut -d. -f2 | cut -d= -f1 | sort -r); do
+    uci -q delete "firewall.$s"
+done
+uci -q delete firewall.wsd_ipv6_notrack
+uci -q delete ddns.myddns_ipv6
+
+# 2. Sidecar router: do not serve DHCP (avoid conflict with upstream gateway)
+uci set dhcp.lan.ignore=1
+
+# 3. Watchdog target: upstream gateway instead of public 8.8.8.8
+[ -n "$(uci -q get watchcat.@watchcat[0].pinghosts)" ] && \
+    uci set watchcat.@watchcat[0].pinghosts=10.0.1.1
+
+# 4. OpenClash: keep GeoData on flash (avoid /tmp symlinks breaking on power loss)
+[ -n "$(uci -q get openclash.config.small_flash_memory)" ] && \
+    uci set openclash.config.small_flash_memory=0
+
+# 5. Remove stale disabled fstab mount entries (block: unable to load configuration)
+for s in $(uci show fstab 2>/dev/null | grep '@mount' | cut -d. -f2 | cut -d= -f1 | sort -r); do
+    [ "$(uci -q get "fstab.$s.enabled")" = "0" ] && uci -q delete "fstab.$s"
+done
+uci commit
+
+# 6. Kernel IPv4-only sysctl (idempotent)
+grep -q 'net.ipv6.conf.all.disable_ipv6' /etc/sysctl.conf || cat >> /etc/sysctl.conf <<'EOF'
+
+# n1 is IPv4-only sidecar router
+net.ipv6.conf.all.disable_ipv6=1
+net.ipv6.conf.default.disable_ipv6=1
+net.ipv6.conf.lo.disable_ipv6=0
+EOF
+sysctl -p /etc/sysctl.conf >/dev/null 2>&1
+
+# 7. Disable odhcpd (RA/DHCPv6 no longer needed)
+/etc/init.d/odhcpd disable >/dev/null 2>&1
+/etc/init.d/odhcpd stop >/dev/null 2>&1
+
+# 8. OpenClash boot guard (cron + rc.local, idempotent)
+grep -q 'openclash_boot_guard.sh' /etc/crontabs/root 2>/dev/null || \
+    echo '*/2 * * * * /usr/bin/openclash_boot_guard.sh' >> /etc/crontabs/root
+grep -q 'openclash_boot_guard.sh' /etc/rc.local 2>/dev/null || \
+    sed -i '/^exit 0$/i (sleep 45; /usr/bin/openclash_boot_guard.sh) &' /etc/rc.local
+
+# 9. Ensure cgroup v2 unified hierarchy with memory controller for Docker
+if ! mountpoint -q /sys/fs/cgroup; then
+    mount -t cgroup2 none /sys/fs/cgroup 2>/dev/null
+fi
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+    for ctl in cpuset memory cpu pids; do
+        grep -qw "$ctl" /sys/fs/cgroup/cgroup.controllers && \
+            echo "+$ctl" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+    done
+fi
+
+touch /etc/.n1-sidecar-applied
+exit 0

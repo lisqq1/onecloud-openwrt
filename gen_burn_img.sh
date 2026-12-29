@@ -1,5 +1,5 @@
 #!/bin/bash
-sudo apt-get install img2simg
+sudo apt-get install -y img2simg
 ./AmlImg unpack ./uboot.img burn/
 gzip -dk openwrt/bin/targets/*/*/*.gz
 

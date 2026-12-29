@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# Mount cgroup v2 unified hierarchy at earliest boot (replaces cgroupfs-mount)
+START=02
+
+boot() {
+    mountpoint -q /sys/fs/cgroup && umount /sys/fs/cgroup 2>/dev/null
+    mkdir -p /sys/fs/cgroup
+    mount -t cgroup2 none /sys/fs/cgroup
+    if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+        for ctl in cpuset memory cpu pids; do
+            grep -qw "$ctl" /sys/fs/cgroup/cgroup.controllers && \
+                echo "+$ctl" > /sys/fs/cgroup/cgroup.subtree_control
+        done
+    fi
+    logger -t cgroup2-mount "cgroup v2 ready: $(cat /sys/fs/cgroup/cgroup.controllers 2>/dev/null)"
+}
+
+start() { boot; }
